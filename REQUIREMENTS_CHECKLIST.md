@@ -1,15 +1,18 @@
 # Requirements Checklist — The Curious CartPole (DRL Project, Fall 2026)
 
 **Course:** Computational Cognitive Science (Fall 2026) — Prof. Alaa E. Abdel-Hakim  
+**University:** Sphinx University — Faculty of Computers and Artificial Intelligence  
 **Project:** *The Curious CartPole - Mastering Balance with Q-Learning*  
+**Project Team / إعداد الطلاب:** 1. جورج أمجد أنور · 2. سمعان ميلاد أمين · 3. فادي يوحنا شفيق · 4. محمود عمرو محمود · 5. يوستينا باسم مكين · 6. تغريد حسن محمد · 7. يوليانه علاء عزت · 8. رولا نياظ فؤاد  
 **Algorithm:** Deep Q-Network (DQN) | **Environment:** Gymnasium `CartPole-v1` | **Framework:** PyTorch  
 **Source Specification:** `DRL_Project_Fall2026.docx` (Pages 1–12) & Master Project Requirements
 
-> **Verification Summary:** Verified on Python 3.11.9, Gymnasium 1.4.0, PyTorch 2.15.0, Streamlit 1.68.0 (`.venv`) and Streamlit 1.49.1 (system).
-> - **Automated test suite (`pytest -v`):** **44 / 44 PASSED** (verified in both `.venv` and system Python)
-> - **Jupyter Notebook (`cartpole_dqn_project.ipynb`):** **36 / 36 cells** (**23 / 23 code cells executed cleanly, 0 errors**)
-> - **Controlled Experiments (`scripts/run_experiments.py --status all`):** **20 / 20 DONE**
-> - **Final PDF Report (`report.pdf`):** **12 / 12 pages**, visually inspected, 100% synchronized with raw JSON logs
+> **Verification Summary:** Verified on Python 3.11.9, Gymnasium 1.4.0, PyTorch 2.15.0+cpu, Streamlit 1.49.1 (compatible with Python 3.10+).
+> - **Automated test suite (`python -m pytest tests -q`):** **52 / 52 PASSED**
+> - **Complete 27-Configuration Hyperparameter Grid (`scripts/run_grid27.py --status`):** **27 / 27 DONE** (9 reused + 18 newly executed)
+> - **Controlled Supplementary Experiments (`scripts/run_experiments.py --status all`):** **20 / 20 DONE**
+> - **Jupyter Notebook (`cartpole_dqn_project.ipynb`):** executed cleanly end-to-end with 0 errors
+> - **Final PDF Report (`report.pdf`):** regenerated from verified JSON logs and visually inspected (including Arabic team names)
 
 ---
 
@@ -92,7 +95,7 @@
 | ID | Requirement Description | Implementation File | Related Notebook Cell | Test Procedure | Test Result | Status |
 |---|---|---|---|---|---|---|
 | S4.1 | Learning Curves: training reward, moving average, validation performance, training loss, epsilon decay | `cartpole_dqn/utils.py` (`plot_training_progress`, `plot_epsilon_decay`), `results/plots/training_curves.png`, `results/plots/epsilon_decay.png` | Cells 17, 19 | `pytest tests/test_stage4_visualization.py::test_learning_curve_generation` + visual inspection | PASSED (both multi-panel PNGs generated & verified) | PASS |
-| S4.2 | Policy Visualization over (Cart Position, Pole Angle) showing Left vs. Right actions | `cartpole_dqn/utils.py` (`plot_policy`), `results/plots/policy.png` | Cell 20 | `pytest tests/test_stage4_visualization.py::test_policy_visualization` + visual inspection | PASSED (`policy.png` generated & visually verified) | PASS |
+| S4.2 | Policy Visualization over (Cart Position, Pole Angle) including required 20×20 grid (`[-2.4, 2.4] × [-0.2, 0.2]`) | `cartpole_dqn/utils.py` (`plot_policy`), `results/plots/policy_20x20.png`, `results/plots/policy.png` | Cell 20 | `pytest tests/test_stage4_visualization.py::test_policy_visualization` + visual inspection | PASSED (both 20×20 required grid and 60×60 detailed policy map generated & verified) | PASS |
 | S4.3 | Q-Value Visualization + Quantitative Q-value overestimation diagnostic | `cartpole_dqn/utils.py` (`plot_q_values`, `compute_q_value_diagnostics`), `results/plots/q_values.png` | Cells 20–21 | `pytest tests/test_stage4_visualization.py::test_q_value_visualization_and_diagnostic` + `python evaluate.py` | PASSED (`Q([0,0,0,0])=[179.08, 177.35]` vs. theoretical `100.0` ceiling = `1.79×`, `85.3%` grid > 100) | PASS |
 | S4.4 | `save_model()` and `load_model()` storing architecture metadata with identical reload predictions | `cartpole_dqn/utils.py`, `cartpole_dqn/network.py` | Cell 22 | `pytest tests/test_stage4_visualization.py::test_model_save_load_prediction_consistency` | PASSED (exact `torch.allclose` match for trained `cartpole_dqn.pth` and `Shallow`/`Deep`/`Wide` with `history=None`) | PASS |
 | S4.5 | Actual animated GIF/video demonstration recorded from trained DQN on Gymnasium `CartPole-v1` | `cartpole_dqn/utils.py` (`record_episode_gif`, `inspect_gif`), `scripts/generate_gif.py`, `results/videos/cartpole_agent.gif` | Cell 24 | `pytest tests/test_stage4_visualization.py::test_gif_generation_and_verification` + `python scripts/generate_gif.py` | PASSED (verified `500` episode steps survived → `314` stored GIF frames, `15.39 s` playback, `600×400`) | PASS |
@@ -103,7 +106,7 @@
 
 | ID | Requirement Description | Implementation File | Related Notebook Cell | Test Procedure | Test Result | Status |
 |---|---|---|---|---|---|---|
-| S5.1 | Experiment 1: 3×3 Hyperparameter Sweep (`lr` ∈ `{0.01, 0.001, 0.0001}` × `hidden_dim` ∈ `{64, 128, 256}`) + results table + heatmap + best config | `scripts/run_experiments.py`, `cartpole_dqn/utils.py` (`plot_sweep_heatmap`), `results/jobs/sweep_*.json`, `results/plots/sweep_heatmap.png` | Cell 26 (5.1) | `pytest tests/test_stage5_experiments.py::test_hyperparameter_sweep_artifacts` | PASSED (all 9 valid JSONs verified; best 200-ep config: `lr=0.001, hidden=256` → `412.5 ± 64.3`) | PASS |
+| S5.1 | Experiment 1: Complete 27-Configuration (3×3×3) Hyperparameter Grid (`lr` ∈ `{0.01, 0.001, 0.0001}` × `hidden_dim` ∈ `{64, 128, 256}` × `buffer_capacity` ∈ `{1000, 10000, 50000}`) + 27-row table + CSV/JSON + 3 buffer validation heatmaps | `scripts/run_grid27.py`, `cartpole_dqn/utils.py` (`plot_grid27_heatmap`, `plot_grid27_overview`), `results/grid27/` | Cell 26 (5.1) | `pytest tests/test_stage5_experiments.py::test_grid27_artifacts_integrity` | PASSED (27/27 unique configs verified: 9 reused + 18 newly executed; best by validation: `lr=0.001, hidden=64, buffer=50000` → `best_val=500.0, final_val=500.0`) | PASS |
 | S5.2 | Experiment 2: Replay Buffer Capacity comparison (`1,000`, `10,000`, `50,000`) + chart + analysis | `scripts/run_experiments.py`, `cartpole_dqn/utils.py` (`plot_buffer_comparison`), `results/jobs/buffer_*.json`, `results/plots/buffer_comparison.png` | Cell 28 (5.2) | `pytest tests/test_stage5_experiments.py::test_replay_buffer_comparison_artifacts` | PASSED (`1k`: `498.9`, `10k`: `500.0` best stability, `50k`: `500.0` stale early samples) | PASS |
 | S5.3 | Experiment 3: Neural Network Architecture comparison (`Shallow`, `Deep`, `Wide`) with parameter counts + controlled conditions + chart | `scripts/run_experiments.py`, `cartpole_dqn/network.py`, `cartpole_dqn/utils.py` (`plot_architecture_comparison`), `results/jobs/arch_*.json`, `results/plots/arch_comparison.png` | Cell 30 (5.3) | `pytest tests/test_stage5_experiments.py::test_architecture_comparison_artifacts` | PASSED (`Shallow` 17,410 params: `500.0`; `Deep` 42,562: `500.0`; `Wide` 3,586: `424.3`) | PASS |
 | S5.4 | Experiment 4: Controlled Target Network Update Frequency comparison (every 1 vs. every 10 episodes) + chart | `scripts/run_experiments.py`, `cartpole_dqn/utils.py` (`plot_target_update_comparison`), `results/jobs/main.json`, `results/jobs/tuf_10.json`, `results/plots/target_update_comparison.png` | Cell 32 (5.4) | `pytest tests/test_stage5_experiments.py::test_target_update_comparison_artifacts` | PASSED (identical 600-ep configs: `every 10 eps` `215.5 ± 19.0` vs. `every 1 ep` `500.0 ± 0.0`) | PASS |

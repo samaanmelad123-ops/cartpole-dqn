@@ -1,5 +1,5 @@
 # Core RL, numerical, visualization, notebook, dashboard, and test dependencies (Python 3.10+).
-# Tested with Python 3.11.9, gymnasium 1.4.0, torch 2.15.0+cpu, numpy 2.4.6, streamlit 1.49.1.
+# Compatible with local PyTorch 2.5.1+cu121 wheel (Python 3.10) and PyTorch 2.15.0+cpu (Python 3.11).
 # For CPU-only PyTorch on Linux/Windows, you may optionally pass:
 #   pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
 

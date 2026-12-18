@@ -254,10 +254,10 @@ def _grid_q_values(q_network, positions, angles):
     return q
 
 
-def plot_policy(q_network, path=None, n=60, show=False):
+def plot_policy(q_network, path=None, n=60, show=False, angle_limit=0.2095, title=None):
     """Plot the greedy action decision boundary over (cart position, pole angle)."""
     positions = np.linspace(-2.4, 2.4, n)
-    angles = np.linspace(-0.2095, 0.2095, n)
+    angles = np.linspace(-angle_limit, angle_limit, n)
     q = _grid_q_values(q_network, positions, angles)
     policy = q.argmax(axis=2)  # shape (n_positions, n_angles); transposed below for imshow
 
@@ -269,7 +269,7 @@ def plot_policy(q_network, path=None, n=60, show=False):
     cbar.ax.set_yticklabels(["0 = push left", "1 = push right"])
     ax.set_xlabel("Cart position")
     ax.set_ylabel("Pole angle (rad)")
-    ax.set_title("Greedy policy in state space (velocities = 0)")
+    ax.set_title(title or "Greedy policy in state space (velocities = 0)")
     fig.tight_layout()
     if path:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
@@ -684,6 +684,103 @@ def plot_exploration_comparison(exp_results, path=None, show=False):
 
     fig.suptitle("Experiment 5: Exploration vs. Exploitation (Epsilon Decay Analysis)", fontsize=12.5)
     fig.tight_layout()
+    if path:
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        fig.savefig(path, dpi=150, bbox_inches="tight")
+        logger.info("Saved %s", path)
+    if show:
+        plt.show()
+        plt.close(fig)
+        return None
+    plt.close(fig)
+    return fig
+
+
+def plot_grid27_heatmap(records, buffer_capacity, metric="best_val", path=None, show=False):
+    """3x3 validation heatmap over (lr, hidden_dim) for one replay buffer capacity."""
+    subset = [r for r in records if int(r["buffer_capacity"]) == int(buffer_capacity)]
+    lrs = sorted({float(r["lr"]) for r in subset}, reverse=True)
+    hds = sorted({int(r["hidden_dim"]) for r in subset})
+    grid = np.full((len(lrs), len(hds)), np.nan, dtype=float)
+    lookup = {(float(r["lr"]), int(r["hidden_dim"])): float(r[metric]) for r in subset}
+    for i, lr in enumerate(lrs):
+        for j, hd in enumerate(hds):
+            grid[i, j] = lookup.get((lr, hd), np.nan)
+
+    fig, ax = plt.subplots(figsize=(6.2, 4.0))
+    im = ax.imshow(grid, cmap="viridis", aspect="auto", vmin=0, vmax=500)
+    ax.set_xticks(range(len(hds)))
+    ax.set_xticklabels([str(h) for h in hds])
+    ax.set_yticks(range(len(lrs)))
+    ax.set_yticklabels([f"{lr:g}" for lr in lrs])
+    for i in range(len(lrs)):
+        for j in range(len(hds)):
+            val = grid[i, j]
+            if not np.isnan(val):
+                ax.text(
+                    j, i, f"{val:.1f}", ha="center", va="center",
+                    fontsize=10, fontweight="bold",
+                    color="white" if val < 320 else "black",
+                )
+    ax.set_xlabel("Hidden dimension")
+    ax.set_ylabel("Learning rate")
+    ax.set_title(f"27-Grid Validation Performance (buffer_capacity = {int(buffer_capacity):,})")
+    fig.colorbar(im, ax=ax, label="Best validation reward")
+    fig.tight_layout()
+    if path:
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        fig.savefig(path, dpi=150, bbox_inches="tight")
+        logger.info("Saved %s", path)
+    if show:
+        plt.show()
+        plt.close(fig)
+        return None
+    plt.close(fig)
+    return fig
+
+
+def plot_grid27_overview(records, metric="best_val", path=None, show=False):
+    """Side-by-side 3x3 validation heatmaps across all three replay buffer capacities."""
+    buffers = sorted({int(r["buffer_capacity"]) for r in records})
+    lrs = sorted({float(r["lr"]) for r in records}, reverse=True)
+    hds = sorted({int(r["hidden_dim"]) for r in records})
+
+    fig, axes = plt.subplots(1, len(buffers), figsize=(5.2 * len(buffers), 4.1), sharey=True)
+    if len(buffers) == 1:
+        axes = [axes]
+
+    last_im = None
+    for ax, cap in zip(axes, buffers):
+        subset = [r for r in records if int(r["buffer_capacity"]) == cap]
+        lookup = {(float(r["lr"]), int(r["hidden_dim"])): float(r[metric]) for r in subset}
+        grid = np.full((len(lrs), len(hds)), np.nan, dtype=float)
+        for i, lr in enumerate(lrs):
+            for j, hd in enumerate(hds):
+                grid[i, j] = lookup.get((lr, hd), np.nan)
+
+        last_im = ax.imshow(grid, cmap="viridis", aspect="auto", vmin=0, vmax=500)
+        ax.set_xticks(range(len(hds)))
+        ax.set_xticklabels([str(h) for h in hds])
+        ax.set_yticks(range(len(lrs)))
+        ax.set_yticklabels([f"{lr:g}" for lr in lrs])
+        for i in range(len(lrs)):
+            for j in range(len(hds)):
+                val = grid[i, j]
+                if not np.isnan(val):
+                    ax.text(
+                        j, i, f"{val:.1f}", ha="center", va="center",
+                        fontsize=10, fontweight="bold",
+                        color="white" if val < 320 else "black",
+                    )
+        ax.set_xlabel("Hidden dimension")
+        ax.set_title(f"Buffer = {cap:,}")
+    axes[0].set_ylabel("Learning rate")
+
+    fig.suptitle("Full 27-Configuration Grid: Best Validation Reward (200 Episodes)", fontsize=12.5)
+    fig.subplots_adjust(right=0.90, wspace=0.14, top=0.84)
+    if last_im is not None:
+        cbar_ax = fig.add_axes([0.92, 0.14, 0.018, 0.68])
+        fig.colorbar(last_im, cax=cbar_ax, label="Best validation reward")
     if path:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         fig.savefig(path, dpi=150, bbox_inches="tight")

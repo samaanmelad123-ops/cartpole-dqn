@@ -220,6 +220,13 @@ def main():
     plot_training_progress(history, os.path.join(plots_dir, "training_curves.png"))
     plot_epsilon_decay(history, os.path.join(plots_dir, "epsilon_decay.png"))
     plot_policy(q_network, os.path.join(plots_dir, "policy.png"))
+    plot_policy(
+        q_network,
+        os.path.join(plots_dir, "policy_20x20.png"),
+        n=20,
+        angle_limit=0.2,
+        title="Greedy policy in state space (20x20 grid, velocities = 0)",
+    )
     plot_q_values(q_network, os.path.join(plots_dir, "q_values.png"))
     _export_stage5_plots(plots_dir)
     gif_info = record_episode_gif(

@@ -1,5 +1,6 @@
 """Stage 5 automated tests: All 5 controlled experiments, raw JSON integrity, and comparison plots."""
 
+import csv
 import json
 import os
 
@@ -90,3 +91,37 @@ def test_exploration_exploitation_artifacts(tmp_path):
     out = tmp_path / "exploration_comparison.png"
     plot_exploration_comparison(results, path=str(out), show=False)
     assert out.exists() and out.stat().st_size > 3000
+
+
+def test_grid27_artifacts_integrity():
+    grid_dir = os.path.join(ROOT, "results", "grid27")
+    summary_json = os.path.join(grid_dir, "summary.json")
+    summary_csv = os.path.join(grid_dir, "summary.csv")
+    assert os.path.exists(summary_json), f"Missing {summary_json}"
+    assert os.path.exists(summary_csv), f"Missing {summary_csv}"
+
+    with open(summary_json, encoding="utf-8") as f:
+        summary = json.load(f)
+    with open(summary_csv, encoding="utf-8", newline="") as f:
+        csv_rows = list(csv.DictReader(f))
+
+    records = summary["records"]
+    assert summary["complete"] is True
+    assert len(records) == 27
+    assert len(csv_rows) == 27
+
+    keys = {(float(r["lr"]), int(r["hidden_dim"]), int(r["buffer_capacity"])) for r in records}
+    assert len(keys) == 27
+    assert {int(r["buffer_capacity"]) for r in records} == {1000, 10000, 50000}
+    assert {float(r["lr"]) for r in records} == {0.01, 0.001, 0.0001}
+    assert {int(r["hidden_dim"]) for r in records} == {64, 128, 256}
+
+    for rec, row in zip(records, csv_rows):
+        assert rec["id"] == row["id"]
+        assert abs(float(rec["best_val"]) - float(row["best_val"])) < 1e-6
+        assert rec["episodes"] == 200
+        assert rec["convergence_episode"] is None or rec["convergence_episode"] > 0
+
+    for cap in (1000, 10000, 50000):
+        hm = os.path.join(grid_dir, "plots", f"grid27_heatmap_buffer_{cap}.png")
+        assert os.path.exists(hm) and os.path.getsize(hm) > 3000

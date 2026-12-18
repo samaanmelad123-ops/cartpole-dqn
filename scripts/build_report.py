@@ -41,12 +41,26 @@ logger = get_logger("build_report")
 RES = os.path.join(ROOT, "results")
 JOBS = os.path.join(RES, "jobs")
 PLOTS = os.path.join(RES, "plots")
+GRID27_DIR = os.path.join(RES, "grid27")
+GRID27_SUMMARY = os.path.join(GRID27_DIR, "summary.json")
+GRID27_PLOTS = os.path.join(GRID27_DIR, "plots")
 GIF_PATH = os.path.join(RES, "videos", "cartpole_agent.gif")
 OUT_PDF = os.path.join(ROOT, "report.pdf")
 
+TEAM_MEMBERS = [
+    "جورج أمجد أنور",
+    "سمعان ميلاد أمين",
+    "فادي يوحنا شفيق",
+    "محمود عمرو محمود",
+    "يوستينا باسم مكين",
+    "تغريد حسن محمد",
+    "يوليانه علاء عزت",
+    "رولا نياظ فؤاد",
+]
 
-def _img_data_uri(filename):
-    path = os.path.join(PLOTS, filename)
+
+def _img_data_uri(filename, base_dir=PLOTS):
+    path = os.path.join(base_dir, filename)
     if not os.path.exists(path):
         raise FileNotFoundError(f"Required report figure missing: {path}")
     with open(path, "rb") as f:
@@ -97,24 +111,116 @@ def build_html():
             f"but {GIF_PATH} actually contains {gif_frames} frames."
         )
 
-    sweep_records = []
-    sweep_rows_html = []
-    for lr in ["0.01", "0.001", "0.0001"]:
-        for hd in ["64", "128", "256"]:
-            r = _load_json(os.path.join(JOBS, f"sweep_lr{lr}_h{hd}.json"))
-            sweep_records.append(r)
+    grid27_data = _load_json(GRID27_SUMMARY) if os.path.exists(GRID27_SUMMARY) else None
+    if grid27_data and grid27_data.get("complete") and len(grid27_data.get("records", [])) == 27:
+        g27_records = grid27_data["records"]
+        g27_rows_html = []
+        for r in g27_records:
             conv = "&mdash;" if r["convergence_episode"] is None else str(r["convergence_episode"])
-            sweep_rows_html.append(
-                f"<tr><td>{lr}</td><td>{hd}</td><td>{r['best_val']:.1f}</td>"
-                f"<td>{r['final_train_mean20']:.1f}</td><td>{conv}</td>"
-                f"<td>{r['evaluation']['mean']:.1f}</td><td>{r['evaluation']['std']:.1f}</td>"
-                f"<td>{r['evaluation']['solved_500']}/100</td><td>{r['wall_time_s']:.1f}</td></tr>"
+            g27_rows_html.append(
+                f"<tr><td>{int(r['buffer_capacity']):,}</td><td>{float(r['lr']):g}</td>"
+                f"<td>{int(r['hidden_dim'])}</td><td><b>{float(r['best_val']):.1f}</b></td>"
+                f"<td>{float(r['final_val']):.1f}</td><td>{float(r['final_train_mean20']):.1f}</td>"
+                f"<td>{conv}</td><td>{float(r['final_epsilon']):.3f}</td>"
+                f"<td>{float(r['wall_time_s']):.1f}</td><td>{r['source']}</td></tr>"
             )
-    best_sweep = max(sweep_records, key=lambda r: r["evaluation"]["mean"])
+        best_g27 = grid27_data["best_by_validation"]
+        weakest_g27 = min(g27_records, key=lambda r: float(r["best_val"]))
 
+        def _group_mean(key, val, metric):
+            vals = [float(r[metric]) for r in g27_records if r[key] == val]
+            return sum(vals) / len(vals)
+
+        lr_m = {lr: (_group_mean("lr", lr, "best_val"), _group_mean("lr", lr, "final_val")) for lr in (0.01, 0.001, 0.0001)}
+        hd_m = {hd: (_group_mean("hidden_dim", hd, "best_val"), _group_mean("hidden_dim", hd, "final_val")) for hd in (64, 128, 256)}
+        buf_m = {b: (_group_mean("buffer_capacity", b, "best_val"), _group_mean("buffer_capacity", b, "final_val")) for b in (1000, 10000, 50000)}
+        b1k_lr01 = [r for r in g27_records if int(r["buffer_capacity"]) == 1000 and float(r["lr"]) == 0.01]
+        b1k_lr01_min_fv = min(float(r["final_val"]) for r in b1k_lr01)
+        b1k_lr01_max_fv = max(float(r["final_val"]) for r in b1k_lr01)
+
+        grid27_section_html = f"""
+<p>
+  All <b>{grid27_data['completed_configs']}/{grid27_data['total_configs']}</b> unique combinations of
+  <code>lr &isin; {{1e-2, 1e-3, 1e-4}}</code>, <code>hidden_dim &isin; {{64, 128, 256}}</code>, and
+  <code>buffer_capacity &isin; {{1,000, 10,000, 50,000}}</code> were evaluated under identical 200-episode
+  conditions (<code>seed = 42</code>, <code>batch_size = 64</code>, <code>&gamma; = 0.99</code>,
+  <code>target_update_freq = 1</code>, validation every 50 episodes on seeds <code>50000..50004</code>;
+  <b>{grid27_data['reused_configs']}</b> exact-matching <code>buffer = 10,000</code> runs reused and
+  <b>{grid27_data['newly_executed_configs']}</b> runs newly executed via <code>scripts/run_grid27.py</code>).
+  Hyperparameter selection uses <b>validation performance (<code>best_val</code>)</b>, never the final test set.
+</p>
+<table class="grid27">
+  <colgroup>
+    <col style="width:10%"><col style="width:9%"><col style="width:8%"><col style="width:10%">
+    <col style="width:10%"><col style="width:10%"><col style="width:9%"><col style="width:9%">
+    <col style="width:10%"><col style="width:15%">
+  </colgroup>
+  <thead>
+    <tr>
+      <th>Buffer</th><th>LR</th><th>Hidden</th><th>Best Val</th><th>Final Val</th>
+      <th>Train (20)</th><th>Conv Ep</th><th>Final &epsilon;</th><th>Time (s)</th><th>Source</th>
+    </tr>
+  </thead>
+  <tbody>
+    {''.join(g27_rows_html)}
+  </tbody>
+</table>
+<div class="fig wide">
+  <img src="{_img_data_uri('grid27_heatmaps_all.png', base_dir=GRID27_PLOTS)}" alt="27-configuration validation heatmaps">
+  <div class="cap">
+    <b>Figure 7.</b> Complete 27-configuration (3&times;3&times;3) hyperparameter grid: best held-out
+    validation reward across learning rates and hidden dimensions for each replay buffer capacity
+    (200 training episodes; individual per-buffer heatmaps saved in <code>results/grid27/plots/</code>).
+  </div>
+</div>
+<p>
+  <b>Observed 27-Grid Trends:</b>
+  (1) <b>Learning rate:</b> <code>lr = 1e-3</code> achieves the highest mean <code>best_val</code>
+  (<b>{lr_m[0.001][0]:.1f}</b>; mean <code>final_val = {lr_m[0.001][1]:.1f}</code>) and produces the top
+  validation-selected 200-episode configuration at
+  <b><code>lr = {float(best_g27['lr']):g}</code>, <code>hidden_dim = {int(best_g27['hidden_dim'])}</code>,
+  <code>buffer_capacity = {int(best_g27['buffer_capacity']):,}</code></b>
+  (<code>best_val = {float(best_g27['best_val']):.1f}</code>, <code>final_val = {float(best_g27['final_val']):.1f}</code>,
+  converged at episode {best_g27['convergence_episode']}).
+  By contrast, <code>lr = 1e-2</code> is volatile (mean <code>best_val = {lr_m[0.01][0]:.1f}</code>,
+  lowest mean <code>final_val = {lr_m[0.01][1]:.1f}</code>): with <code>buffer = 1,000</code> it reaches
+  transient <code>500.0</code> peaks across all three widths before collapsing to
+  <code>final_val = {b1k_lr01_min_fv:.1f}&ndash;{b1k_lr01_max_fv:.1f}</code>, and stalls at
+  <code>94.8&ndash;118.2</code> on larger buffers for widths 64 and 256.
+  <code>lr = 1e-4</code> progresses most smoothly (highest mean <code>final_val = {lr_m[0.0001][1]:.1f}</code>)
+  except at the weakest cell in the entire grid,
+  <code>lr = {float(weakest_g27['lr']):g}, hidden = {int(weakest_g27['hidden_dim'])}, buffer = {int(weakest_g27['buffer_capacity']):,}</code>
+  (<code>best_val = {float(weakest_g27['best_val']):.1f}</code>, never converged).
+  (2) <b>Hidden dimension:</b> Larger networks are not automatically better over 200 episodes &mdash;
+  <code>hidden_dim = 128</code> leads in mean <code>best_val</code> (<b>{hd_m[128][0]:.1f}</b> vs.
+  <b>{hd_m[256][0]:.1f}</b> for 256 and <b>{hd_m[64][0]:.1f}</b> for 64), whereas <code>256</code>
+  retains the highest mean <code>final_val</code> (<b>{hd_m[256][1]:.1f}</b>) at greater wall-time cost.
+  (3) <b>Replay buffer capacity:</b> <code>1,000</code> attains the highest mean transient peak
+  (<b>{buf_m[1000][0]:.1f}</b>) but the lowest mean <code>final_val</code> (<b>{buf_m[1000][1]:.1f}</b>)
+  due to late forgetting, whereas <code>10,000</code> (<code>final_val = {buf_m[10000][1]:.1f}</code>)
+  and <code>50,000</code> (<code>final_val = {buf_m[50000][1]:.1f}</code>) retain stronger final policies.
+  In 200 episodes, four short-episode cells collect fewer than 10,000 steps, so <code>10,000</code> and
+  <code>50,000</code> behave identically until longer horizons trigger eviction (tested next at 400 episodes).
+</p>
+"""
+        grid27_exec_summary_note = (
+            f"<code>results/grid27/summary.json</code> (all {grid27_data['completed_configs']} "
+            f"3&times;3&times;3 grid runs: {grid27_data['reused_configs']} reused + "
+            f"{grid27_data['newly_executed_configs']} newly executed)"
+        )
+    else:
+        grid27_section_html = (
+            '<div class="callout"><b>27-Configuration Grid Unavailable:</b> '
+            '<code>results/grid27/summary.json</code> is missing or incomplete. '
+            'Run <code>python scripts/run_grid27.py</code> to generate verified results.</div>'
+        )
+        grid27_exec_summary_note = "<code>results/grid27/</code> (pending completion)"
+
+    buf_by_cap = {}
     buf_rows_html = []
     for cap in [1000, 10000, 50000]:
         r = _load_json(os.path.join(JOBS, f"buffer_{cap}.json"))
+        buf_by_cap[cap] = r
         conv = "&mdash;" if r["convergence_episode"] is None else str(r["convergence_episode"])
         buf_rows_html.append(
             f"<tr><td>{cap:,}</td><td>{r['total_steps']:,}</td>"
@@ -124,10 +230,14 @@ def build_html():
             f"<td>{r['evaluation']['solved_500']}/100</td><td>{r['wall_time_s']:.1f}</td></tr>"
         )
 
+    arch_by_name = {}
+    arch_params = {}
     arch_rows_html = []
     for name in ["Shallow", "Deep", "Wide"]:
         r = _load_json(os.path.join(JOBS, f"arch_{name}.json"))
         n_params = sum(p.numel() for p in build_network(name, 4, 2, 128).parameters())
+        arch_by_name[name] = r
+        arch_params[name] = n_params
         conv = "&mdash;" if r["convergence_episode"] is None else str(r["convergence_episode"])
         arch_rows_html.append(
             f"<tr><td>{name}</td><td>{n_params:,}</td>"
@@ -206,8 +316,28 @@ def build_html():
   }}
   .cover {{
     text-align: center;
-    padding-top: 24mm;
+    padding-top: 12mm;
     page-break-after: always;
+  }}
+  .team-grid {{
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3px 16px;
+    direction: rtl;
+    text-align: right;
+    font-family: "Segoe UI", "Tahoma", "Arial", sans-serif;
+    font-size: 9.2pt;
+    line-height: 1.45;
+  }}
+  table.grid27 {{
+    font-size: 7.4pt;
+    page-break-inside: auto;
+  }}
+  table.grid27 tr {{
+    page-break-inside: avoid;
+  }}
+  table.grid27 th, table.grid27 td {{
+    padding: 2.5px 4px;
   }}
   .cover .course {{ font-size: 12pt; color: #374151; margin-bottom: 8mm; }}
   .cover h1 {{ font-size: 24pt; color: #0f294a; margin: 0 0 4mm 0; line-height: 1.2; }}
@@ -340,12 +470,19 @@ def build_html():
     margin: 0 0 3.5px 0;
   }}
   .refs p {{
-    padding-left: 16px;
-    text-indent: -16px;
-    font-size: 8.0pt;
-    line-height: 1.30;
-    margin-bottom: 3px;
+    padding-left: 13px;
+    text-indent: -13px;
+    font-size: 6.9pt;
+    line-height: 1.15;
+    margin-bottom: 1.2px;
     text-align: left;
+  }}
+  table.cmds {{
+    font-size: 7.4pt;
+    margin: 3px 0 5px 0;
+  }}
+  table.cmds th, table.cmds td {{
+    padding: 1.8px 4.5px;
   }}
 </style>
 </head>
@@ -359,22 +496,31 @@ def build_html():
   <div class="sub">Complete Deep Q-Network (DQN) Implementation, Controlled Experimentation, Real-Time Simulation, and Cognitive Neuroscience Analysis on Gymnasium <code>CartPole-v1</code></div>
   <table>
     <colgroup><col style="width:28%"><col style="width:72%"></colgroup>
-    <tr><td><b>Student</b></td><td>Samaan Melad</td></tr>
-    <tr><td><b>Faculty</b></td><td>Computers and Artificial Intelligence, Sphinx University</td></tr>
+    <tr>
+      <td><b>Project Team</b><br><span dir="rtl" lang="ar" style="font-family:'Segoe UI','Tahoma','Arial',sans-serif;">إعداد الطلاب</span></td>
+      <td>
+        <div class="team-grid" dir="rtl" lang="ar">
+          {''.join(f'<div>{i}. {name}</div>' for i, name in enumerate(TEAM_MEMBERS, 1))}
+        </div>
+      </td>
+    </tr>
+    <tr><td><b>University &amp; Faculty</b></td><td>Sphinx University &mdash; Faculty of Computers and Artificial Intelligence</td></tr>
     <tr><td><b>Course</b></td><td>Computational Cognitive Science, Fall 2026</td></tr>
     <tr><td><b>Instructor</b></td><td>Prof. Alaa E. Abdel-Hakim</td></tr>
     <tr><td><b>Algorithm / Stack</b></td><td>Deep Q-Network (DQN) &mdash; PyTorch, Gymnasium <code>CartPole-v1</code>, Streamlit</td></tr>
+    <tr><td><b>Repository</b></td><td><code>https://github.com/samaanmelad123-ops/cartpole-dqn</code></td></tr>
     <tr><td><b>Submission</b></td><td>December 2026</td></tr>
   </table>
   <div class="note">
     <b>Executive Summary &amp; Reproducibility Guarantee:</b> Over 600 training episodes
     ({tlog['total_steps']:,} environment steps), the selected DQN policy achieves
     <b>{ev['mean']:.1f} &plusmn; {ev['std']:.1f}</b> across 100 unseen greedy test episodes
-    (<b>{ev['solved_500']}/100</b> at the 500-step cap), outperforming the seeded random baseline
-    (<b>{rand['mean']:.1f} &plusmn; {rand['std']:.1f}</b>) by <b>{factor:.1f}&times;</b>.
+    (<b>{ev['solved_500']}/100</b> at CartPole-v1's 500-step horizon cap), outperforming the seeded
+    random baseline (<b>{rand['mean']:.1f} &plusmn; {rand['std']:.1f}</b>) by <b>{factor:.1f}&times;</b>.
     Every number, table, and chart in this report is read programmatically from verified raw JSON
-    logs in <code>results/jobs/</code> (20 controlled experiments), <code>results/training_log.json</code>,
-    <code>results/cartpole_dqn.pth</code>, and <code>results/videos/cartpole_agent.gif</code>.
+    logs in {grid27_exec_summary_note}, <code>results/jobs/</code> (20 controlled runs),
+    <code>results/training_log.json</code>, <code>results/cartpole_dqn.pth</code>, and
+    <code>results/videos/cartpole_agent.gif</code>.
     Training (<code>42..641</code>), validation (<code>50000..50004</code>), and final test
     (<code>12345..12444</code>) use strictly disjoint seeds verified by runtime assertions.
   </div>
@@ -396,13 +542,14 @@ def build_html():
 <p>
   In Gymnasium <code>CartPole-v1</code> (Towers et al., 2024), the agent observes four continuous
   state variables and chooses between two discrete actions (<code>0</code> = push left,
-  <code>1</code> = push right), earning <code>+1.0</code> reward per surviving step up to a
-  500-step horizon (official solved criterion: mean &ge; 475 over 100 episodes; project brief
-  threshold: 195). Because the state space is continuous, classical tabular Q-learning
-  (Watkins &amp; Dayan, 1992) cannot enumerate all state&ndash;action pairs. Deep Q-Networks
-  (Mnih et al., 2015) solve this by approximating the optimal action-value function <i>Q*(s, a)</i>
-  with a neural network stabilized via experience replay (Lin, 1992) and a periodically refreshed
-  target network.
+  <code>1</code> = push right), earning <code>+1.0</code> reward per surviving step up to
+  <code>CartPole-v1</code>'s built-in <b>500-step episode time limit</b> (achieving 500 means
+  sustaining balance for the maximum allowed duration; official Gymnasium solved criterion:
+  mean &ge; 475 over 100 episodes; assignment threshold: 195). Because the state space is continuous,
+  classical tabular Q-learning (Watkins &amp; Dayan, 1992) cannot enumerate all state&ndash;action
+  pairs. Deep Q-Networks (Mnih et al., 2015) solve this by approximating the optimal action-value
+  function <i>Q*(s, a)</i> with a neural network stabilized via experience replay (Lin, 1992) and a
+  periodically refreshed target network.
 </p>
 
 <h2 class="subsec">1.1 Environment Analysis &amp; State Space Formulation</h2>
@@ -546,7 +693,11 @@ def build_html():
   <code>&epsilon;(e) = 0.01 + 0.99 &middot; exp(&minus;e / epsilon_decay)</code> (default
   <code>epsilon_decay = 200</code>). Once at least 64 transitions populate the buffer, one
   <code>train_batch()</code> step executes after each environment step, and target weights copy
-  from the online network every <code>target_update_freq</code> episodes (default <code>1</code>).
+  from the online network every <code>target_update_freq</code> episodes. While the assignment's
+  sample signature illustrates <code>target_update_freq = 10</code>, the main 600-episode experiment
+  and 27-grid use <code>target_update_freq = 1</code> because long episodes cause 10-episode
+  freezing to produce severe target staleness (verified directly in the controlled ablation in
+  Section 4.1.3).
 </p>
 <ul>
   <li><b>Strictly Disjoint Train / Validation / Test Splits:</b> Training episodes use seeds
@@ -560,10 +711,10 @@ def build_html():
     checkpoint via <code>use_best_network()</code> for deployment while saving
     <code>final_model_state_dict</code> alongside it. <code>train.py</code> guards against
     short smoke runs overwriting a superior primary checkpoint.</li>
-  <li><b>Deterministic Execution:</b> All 20 controlled runs were executed via
-    <code>scripts/run_experiments.py</code> on CPU (<code>torch.set_num_threads(1)</code>,
-    <code>seed = 42</code>, <code>&gamma; = 0.99</code>, <code>batch_size = 64</code>, MSE loss)
-    with full Python/NumPy/PyTorch RNG state checkpointing.</li>
+  <li><b>Deterministic Execution:</b> All 27 grid configurations (<code>scripts/run_grid27.py</code>)
+    and supplementary controlled runs (<code>scripts/run_experiments.py</code>) ran on CPU with
+    <code>torch.set_num_threads(1)</code>, <code>seed = 42</code>, <code>&gamma; = 0.99</code>,
+    <code>batch_size = 64</code>, and MSE loss.</li>
 </ul>
 
 <!-- ====================================================================== -->
@@ -612,17 +763,20 @@ def build_html():
 
 <h2 class="subsec">3.3 Policy &amp; Q-Value Visualization</h2>
 <p>
-  Figures 5 and 6 inspect the learned greedy decision boundary and raw Q-value surface over the
-  (cart position, pole angle) plane with zero velocities. Around the upright balancing manifold,
-  the policy cleanly pushes left when the pole tilts left (&theta; &lt; 0) and pushes right when
-  it tilts right (&theta; &gt; 0), with gentle centering bias near the track boundaries.
+  Figures 5 and 6 inspect the learned greedy decision boundary on the assignment-specified
+  20&times;20 state-space grid (<code>x &isin; [-2.4, 2.4]</code>, <code>&theta; &isin; [-0.2, 0.2]</code>,
+  zero velocities) and the detailed Q-value surface over the (cart position, pole angle) plane.
+  Around the upright balancing manifold, the policy cleanly pushes left when the pole tilts left
+  (&theta; &lt; 0) and pushes right when it tilts right (&theta; &gt; 0), with gentle centering bias
+  near the track boundaries.
 </p>
 
 <div class="fig compact">
-  <img src="{_img_data_uri('policy.png')}" alt="Policy heatmap">
+  <img src="{_img_data_uri('policy_20x20.png')}" alt="20x20 Policy heatmap">
   <div class="cap">
-    <b>Figure 5.</b> Learned greedy policy in (cart position, pole angle) space with zero velocities
-    (blue = push left <code>0</code>, red = push right <code>1</code>).
+    <b>Figure 5.</b> Learned greedy policy on the 20&times;20 (cart position, pole angle) grid with
+    zero velocities (<code>[-2.4, 2.4] &times; [-0.2, 0.2]</code>; blue = push left <code>0</code>,
+    red = push right <code>1</code>; a 60&times;60 view is also saved in <code>results/plots/policy.png</code>).
   </div>
 </div>
 
@@ -656,38 +810,10 @@ def build_html():
 
 <h2 class="subsec">4.1 Hyperparameter Effects</h2>
 
-<h3 class="subsub">4.1.1 Learning-Rate &times; Hidden-Dimension Sweep (3&times;3 Grid, 200 Episodes)</h3>
-<table>
-  <colgroup>
-    <col style="width:9%"><col style="width:9%"><col style="width:11%"><col style="width:12%">
-    <col style="width:11%"><col style="width:12%"><col style="width:11%"><col style="width:13%"><col style="width:12%">
-  </colgroup>
-  <tr>
-    <th>LR</th><th>Hidden</th><th>Best Val</th><th>Final Train</th><th>Conv Ep</th>
-    <th>Eval Mean</th><th>Eval Std</th><th>Solved 500</th><th>Time (s)</th>
-  </tr>
-  {''.join(sweep_rows_html)}
-</table>
-<p>
-  Across the 9 configurations (Figure 7), learning rate dominates short-horizon stability.
-  <code>lr = 1e-2</code> overshoots severely at widths 64 (eval 116.9) and 256 (eval 94.9),
-  whereas <code>lr = 1e-3</code> learns reliably across all widths and yields the best 200-episode
-  configuration at <b><code>lr = {best_sweep['config']['lr']:g}</code>,
-  <code>hidden_dim = {best_sweep['config']['hidden_dim']}</code></b>
-  (eval <b>{best_sweep['evaluation']['mean']:.1f} &plusmn; {best_sweep['evaluation']['std']:.1f}</b>,
-  best val <b>{best_sweep['best_val']:.1f}</b>). <code>lr = 1e-4</code> progresses smoothly and
-  monotonically across all widths (278.3&ndash;340.4) but requires longer budgets to reach 500.
-</p>
+<h3 class="subsub">4.1.1 Complete 27-Configuration Hyperparameter Grid (3&times;3&times;3, 200 Episodes)</h3>
+{grid27_section_html}
 
-<div class="fig compact">
-  <img src="{_img_data_uri('sweep_heatmap.png')}" alt="Hyperparameter sweep heatmap">
-  <div class="cap">
-    <b>Figure 7.</b> Experiment 1: 3&times;3 learning-rate &times; hidden-dimension heatmap
-    (100-episode unseen greedy evaluation after 200 training episodes).
-  </div>
-</div>
-
-<h3 class="subsub">4.1.2 Replay Buffer Capacity Comparison (1,000 vs. 10,000 vs. 50,000 &mdash; 400 Episodes)</h3>
+<h3 class="subsub">4.1.2 Supplementary Analysis: Replay Buffer Capacity Over 400 Episodes</h3>
 <table>
   <colgroup>
     <col style="width:11%"><col style="width:10%"><col style="width:15%"><col style="width:9%">
@@ -700,22 +826,25 @@ def build_html():
   {''.join(buf_rows_html)}
 </table>
 <p>
-  Every 400-episode run collects 51k&ndash;62k transitions, cleanly separating eviction dynamics
-  (Figure 8). A small buffer (<code>1,000</code>) adapts quickly early on (500.0 at ep 250) but
-  suffers mid-training forgetting (validation drops to 229.4 at ep 350; eval 498.9, 99/100).
-  <code>10,000</code> strikes the optimal stability&ndash;recency balance (<b>500.0 &plusmn; 0.0</b>,
-  100/100, highest late training return <b>291.6</b>). <code>50,000</code> also reaches 500.0 at
-  its best checkpoint but retains stale exploratory transitions longer (<code>final_train = 187.6</code>).
+  Every 400-episode run collects {min(r['total_steps'] for r in buf_by_cap.values()):,}&ndash;{max(r['total_steps'] for r in buf_by_cap.values()):,}
+  transitions, cleanly separating eviction dynamics past the 200-episode grid horizon (Figure 8).
+  A small buffer (<code>1,000</code>) reaches {buf_by_cap[1000]['best_val']:.1f} at ep {buf_by_cap[1000]['best_episode']}
+  but suffers mid-training forgetting (final eval {buf_by_cap[1000]['evaluation']['mean']:.1f},
+  {buf_by_cap[1000]['evaluation']['solved_500']}/100). <code>10,000</code> achieves the strongest
+  stability&ndash;recency balance (<b>{buf_by_cap[10000]['evaluation']['mean']:.1f} &plusmn; {buf_by_cap[10000]['evaluation']['std']:.1f}</b>,
+  {buf_by_cap[10000]['evaluation']['solved_500']}/100, highest late training return <b>{buf_by_cap[10000]['final_train_mean20']:.1f}</b>).
+  <code>50,000</code> also solves at its best checkpoint but retains stale exploratory transitions longer
+  (<code>final_train = {buf_by_cap[50000]['final_train_mean20']:.1f}</code>).
 </p>
 
 <div class="fig wide">
   <img src="{_img_data_uri('buffer_comparison.png')}" alt="Buffer capacity comparison">
   <div class="cap">
-    <b>Figure 8.</b> Experiment 2: Replay buffer capacity comparison (1,000, 10,000, and 50,000; 400 episodes each).
+    <b>Figure 8.</b> Supplementary 400-episode replay buffer capacity comparison (1,000, 10,000, and 50,000).
   </div>
 </div>
 
-<h3 class="subsub">4.1.3 Target-Network Update Frequency Comparison (Every 1 vs. Every 10 Episodes &mdash; 600 Episodes)</h3>
+<h3 class="subsub">4.1.3 Supplementary Controlled Ablation: Target-Network Update Frequency (Every 1 vs. 10 Episodes)</h3>
 <table>
   <colgroup>
     <col style="width:17%"><col style="width:7%"><col style="width:14%"><col style="width:10%">
@@ -728,18 +857,21 @@ def build_html():
   {''.join(tuf_rows_html)}
 </table>
 <p>
-  Under strictly identical 600-episode settings (Figure 9), refreshing the target network every 10
-  episodes plateaus at <b>{tuf10_job['evaluation']['mean']:.1f} &plusmn; {tuf10_job['evaluation']['std']:.1f}</b>
-  (0/100 solved), whereas refreshing every episode solves completely (<b>500.0 &plusmn; 0.0</b>,
-  100/100). Because episodes lengthen from ~20 to 500 steps during training, a 10-episode lag
-  freezes bootstrap targets for ~200 steps early on but up to ~5,000 gradient updates later,
-  creating severe target staleness.
+  Separate from the architecture study below, this supplementary ablation compares the assignment's
+  example setting (<code>target_update_freq = 10</code>) against <code>target_update_freq = 1</code>
+  under strictly identical 600-episode settings (Figure 9). Refreshing every 10 episodes plateaus at
+  <b>{tuf10_job['evaluation']['mean']:.1f} &plusmn; {tuf10_job['evaluation']['std']:.1f}</b>
+  ({tuf10_job['evaluation']['solved_500']}/100 solved), whereas refreshing every episode solves completely
+  (<b>{main_job['evaluation']['mean']:.1f} &plusmn; {main_job['evaluation']['std']:.1f}</b>,
+  {main_job['evaluation']['solved_500']}/100). Because episodes lengthen from ~20 to 500 steps during
+  training, a 10-episode lag freezes bootstrap targets for up to ~5,000 gradient updates, causing severe
+  target staleness.
 </p>
 
 <div class="fig compact">
   <img src="{_img_data_uri('target_update_comparison.png')}" alt="Target update comparison">
   <div class="cap">
-    <b>Figure 9.</b> Experiment 4: Controlled 600-episode target-network update frequency comparison.
+    <b>Figure 9.</b> Supplementary 600-episode target-network update frequency ablation (every 1 vs. every 10 episodes).
   </div>
 </div>
 
@@ -756,14 +888,21 @@ def build_html():
   {''.join(arch_rows_html)}
 </table>
 <p>
-  Both multi-hidden-layer architectures &mdash; <code>Shallow</code> (17,410 params) and
-  <code>Deep</code> (42,562 params) &mdash; achieve <b>500.0 &plusmn; 0.0 (100/100)</b> (Figure 10).
-  <code>Shallow</code> converges earlier (ep 300 vs. ep 350) with 2.4&times; fewer parameters and
-  lower wall time (226.2 s vs. 259.3 s), while <code>Deep</code> exhibits strong late-stage
-  stability (<code>final_val = 500.0</code>, <code>final_train = 309.1</code>). Single-layer
-  <code>Wide</code> (512 units, 3,586 params) trains fastest (115.7 s) but plateaus at
-  <b>424.3 &plusmn; 16.1 (0/100)</b>, demonstrating that compositional depth is more effective than
-  single-layer width for nonlinear CartPole Q-function approximation.
+  Both multi-hidden-layer architectures &mdash; <code>Shallow</code> ({arch_params['Shallow']:,} params) and
+  <code>Deep</code> ({arch_params['Deep']:,} params) &mdash; achieve
+  <b>{arch_by_name['Shallow']['evaluation']['mean']:.1f} &plusmn; {arch_by_name['Shallow']['evaluation']['std']:.1f}
+  ({arch_by_name['Shallow']['evaluation']['solved_500']}/100)</b> (Figure 10).
+  <code>Shallow</code> reaches 500 validation earlier (ep {arch_by_name['Shallow']['best_episode']} vs.
+  ep {arch_by_name['Deep']['best_episode']}) with {arch_params['Deep'] / arch_params['Shallow']:.1f}&times;
+  fewer parameters and lower wall time ({arch_by_name['Shallow']['wall_time_s']:.1f} s vs.
+  {arch_by_name['Deep']['wall_time_s']:.1f} s), while <code>Deep</code> exhibits stronger late-stage
+  retention (<code>final_val = {arch_by_name['Deep']['final_val']:.1f}</code>,
+  <code>final_train = {arch_by_name['Deep']['final_train_mean20']:.1f}</code>). Single-layer
+  <code>Wide</code> (512 units, {arch_params['Wide']:,} params) trains fastest
+  ({arch_by_name['Wide']['wall_time_s']:.1f} s) but plateaus at
+  <b>{arch_by_name['Wide']['evaluation']['mean']:.1f} &plusmn; {arch_by_name['Wide']['evaluation']['std']:.1f}
+  ({arch_by_name['Wide']['evaluation']['solved_500']}/100)</b>, confirming that compositional depth
+  outperforms single-layer width on CartPole Q-function approximation.
 </p>
 
 <div class="fig wide">
@@ -974,30 +1113,32 @@ def build_html():
 <p>
   This project delivers a complete, verified, and fully reproducible PyTorch Deep Q-Network
   solution for Gymnasium <code>CartPole-v1</code> covering all five stages of
-  <code>DRL_Project_Fall2026.docx</code>. The trained agent achieves a perfect
+  <code>DRL_Project_Fall2026.docx</code>. The trained agent achieves
   <b>{ev['mean']:.1f} &plusmn; {ev['std']:.1f}</b> across 100 unseen greedy test episodes
-  (<b>{ev['solved_500']}/100</b> solved, <b>{factor:.1f}&times;</b> over the seeded random baseline).
-  Twenty controlled experiments establish the decisive impact of target-network refresh cadence
-  (500.0 vs. 215.5), learning-rate stability, replay-buffer capacity trade-offs, multi-layer
-  representational depth (<code>Shallow</code>/<code>Deep</code> 500.0 vs. <code>Wide</code> 424.3),
-  and balanced exploration&ndash;exploitation decay. Beyond the core package, executed notebook,
-  automated test suite, and academic report, the repository includes an interactive Streamlit
-  dashboard (<code>dashboard.py</code>) featuring a live real-time Gymnasium simulation driven
-  directly by the saved PyTorch DQN weights.
+  (<b>{ev['solved_500']}/100</b> reaching CartPole-v1's 500-step maximum duration,
+  <b>{factor:.1f}&times;</b> over the seeded random baseline).
+  The complete 27-configuration (3&times;3&times;3) hyperparameter grid, 500-episode architecture
+  comparison (<code>Shallow</code>/<code>Deep</code> {arch_by_name['Shallow']['evaluation']['mean']:.1f}
+  vs. <code>Wide</code> {arch_by_name['Wide']['evaluation']['mean']:.1f}), supplementary 600-episode
+  target-network ablation ({main_job['evaluation']['mean']:.1f} vs. {tuf10_job['evaluation']['mean']:.1f}),
+  and exploration&ndash;exploitation study quantify every core DQN design trade-off from genuine saved
+  logs. Source code, notebook, automated test suite, interactive dashboard, and experiment logs are
+  hosted at <code>https://github.com/samaanmelad123-ops/cartpole-dqn</code>.
 </p>
 
 <h2 class="subsec">6.1 Repository Structure &amp; Reproducible Execution Commands</h2>
-<table>
+<table class="cmds">
   <colgroup><col style="width:52%"><col style="width:48%"></colgroup>
   <tr><th>Command (run from repository root)</th><th>Purpose</th></tr>
   <tr><td><code>pip install -r requirements.txt</code></td><td>Install all RL, visualization, notebook, dashboard, and test dependencies</td></tr>
   <tr><td><code>python scripts/run_stage1.py</code></td><td>Run Stage 1 environment inspection, random baseline, histogram &amp; dynamics visuals</td></tr>
-  <tr><td><code>pytest -v</code></td><td>Run the complete automated test suite across Stages 1&ndash;5 and Dashboard/Simulation</td></tr>
+  <tr><td><code>python -m pytest tests -q</code></td><td>Run the complete automated test suite (unit, Stages 1&ndash;5, grid27, and dashboard)</td></tr>
   <tr><td><code>python train.py</code></td><td>Train the 600-episode DQN with best-validation selection and safety guard</td></tr>
   <tr><td><code>python evaluate.py</code></td><td>Evaluate <code>results/cartpole_dqn.pth</code> on 100 unseen test seeds + Q diagnostics</td></tr>
-  <tr><td><code>python scripts/run_experiments.py --status all</code></td><td>Inspect status or run/resume all 20 controlled Stage 5 experiments</td></tr>
+  <tr><td><code>python scripts/run_grid27.py --status</code></td><td>Inspect or execute the complete 27-configuration (3&times;3&times;3) hyperparameter grid</td></tr>
+  <tr><td><code>python scripts/run_experiments.py --status all</code></td><td>Inspect or run supplementary architecture, buffer, TUF, and epsilon-decay jobs</td></tr>
   <tr><td><code>python scripts/generate_gif.py</code></td><td>Record and verify the trained agent demonstration GIF</td></tr>
-  <tr><td><code>streamlit run dashboard.py</code></td><td>Launch the interactive 8-section dashboard and real-time CartPole simulation</td></tr>
+  <tr><td><code>python -m streamlit run dashboard.py</code></td><td>Launch the interactive 8-section dashboard and real-time CartPole simulation</td></tr>
   <tr><td><code>python -m nbconvert --to notebook --execute --inplace cartpole_dqn_project.ipynb</code></td><td>Re-execute the entire 5-stage Jupyter notebook from a clean kernel</td></tr>
   <tr><td><code>python scripts/build_report.py</code></td><td>Regenerate <code>report.pdf</code> directly from verified raw JSON logs and plots</td></tr>
 </table>

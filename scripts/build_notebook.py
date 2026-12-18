@@ -21,19 +21,30 @@ def code(text):
 md(r"""
 # The Curious CartPole - Mastering Balance with Q-Learning
 
-**Computational Cognitive Science - Fall 2026 - Prof. Alaa E. Abdel-Hakim**
+**Computational Cognitive Science - Fall 2026 - Prof. Alaa E. Abdel-Hakim**  
+**Sphinx University — Faculty of Computers and Artificial Intelligence**  
+**Repository:** https://github.com/samaanmelad123-ops/cartpole-dqn
 
-Student: Samaan Melad - Faculty of Computers and Artificial Intelligence, Sphinx University
+### Project Team / إعداد الطلاب
+
+1. جورج أمجد أنور
+2. سمعان ميلاد أمين
+3. فادي يوحنا شفيق
+4. محمود عمرو محمود
+5. يوستينا باسم مكين
+6. تغريد حسن محمد
+7. يوليانه علاء عزت
+8. رولا نياظ فؤاد
 
 ---
 
 This notebook works through all five stages of the official project specification (`DRL_Project_Fall2026.docx`) on Gymnasium `CartPole-v1`:
 
-1. **Stage 1 — Environment Setup & Understanding** (MDP formulation, parameter inspection, seeded random baseline, reward histogram, 4-variable range analysis, visual dynamics demonstration)
+1. **Stage 1 — Environment Setup & Understanding** (MDP formulation, parameter inspection, 5-episode and 100-episode seeded random baselines, reward histogram, 4-variable range analysis, visual dynamics demonstration)
 2. **Stage 2 — Building the Q-Learning Foundation** (multi-capacity circular `ReplayBuffer`, configurable `DQN` MLP, epsilon-greedy exploration tests, basic `train_episode` training loop)
 3. **Stage 3 — Complete DQN Implementation** (Bellman update, online/target networks, gradient clipping, Adam + MSE loss, strictly disjoint train/validation/test seed splits, best-validation checkpoint selection)
-4. **Stage 4 — Visualization & Analysis** (learning curves, epsilon decay, greedy policy & Q-value landscapes with overestimation diagnostic, architecture-aware `save_model`/`load_model` verification, recorded animated GIF)
-5. **Stage 5 — Experimentation & Cognitive Science Connections** (3×3 learning-rate × hidden-dim sweep, replay buffer capacity sweep, 500-ep Shallow/Deep/Wide architecture comparison, controlled 600-ep target-update ablation, controlled fast/balanced/slow Exploration vs. Exploitation analysis, and all five cognitive neuroscience parallels)
+4. **Stage 4 — Visualization & Analysis** (learning curves, epsilon decay, required 20×20 greedy policy grid plus detailed 60×60 policy & Q-value landscapes with overestimation diagnostic, architecture-aware `save_model`/`load_model` verification, recorded animated GIF)
+5. **Stage 5 — Experimentation & Cognitive Science Connections** (complete 27-configuration 3×3×3 hyperparameter grid across `lr × hidden_dim × buffer_capacity`, 500-ep Shallow/Deep/Wide architecture comparison, supplementary 400-ep buffer and 600-ep target-update ablations, controlled fast/balanced/slow Exploration vs. Exploitation analysis, and all five cognitive neuroscience parallels)
 
 All reusable code lives in `cartpole_dqn/` next to this notebook:
 
@@ -71,7 +82,8 @@ from cartpole_dqn import (
     DQNTrainer, train_batch, train_episode, train_dqn, validate_agent, evaluate_agent,
     set_seed, save_model, load_model, compute_q_value_diagnostics,
     plot_training_progress, plot_epsilon_decay, plot_policy, plot_q_values,
-    plot_sweep_heatmap, plot_buffer_comparison, plot_architecture_comparison,
+    plot_sweep_heatmap, plot_grid27_heatmap, plot_grid27_overview,
+    plot_buffer_comparison, plot_architecture_comparison,
     plot_target_update_comparison, plot_exploration_comparison,
     inspect_gif, record_episode_gif,
 )
@@ -174,11 +186,13 @@ plot_environment_dynamics(
 md(r"""
 ## Stage 2 - Building the Q-Learning Foundation
 
-* **Experience replay (`ReplayBuffer`):** Stores `(state, action, reward, next_state, done)` transitions in a fixed-capacity circular buffer and samples uniform random mini-batches to break temporal correlation and reuse transitions.
-* **Q-network (`DQN`):** A two-hidden-layer MLP (`4 -> hidden_dim -> hidden_dim -> 2`, ReLU hidden activations, linear Q-value output, 17,410 trainable parameters at default `hidden_dim=128`).
-* **Epsilon-greedy exploration (`act`):** Explores randomly with probability $\epsilon$ and exploits $\arg\max_a Q(s, a)$ otherwise (`epsilon=1.0` = pure random exploration; `epsilon=0.0` = deterministic greedy exploitation).
-* **Basic training loop (`train_episode`, Task 2.3):** Steps through one episode, stores transitions in `ReplayBuffer`, and executes `train_batch()` once enough samples accumulate.
-* **Terminated vs. truncated semantics:** Both `terminated` (failure) and `truncated` (500-step time cap) end the episode loop. For the Bellman target mask `(1 - done)`, `DQNTrainer` exposes `bootstrap_on_truncation` (default `False`, matching the project brief's starter code for reliable 500/500 convergence; setting `True` masks only `terminated`).
+* **Experience replay (`ReplayBuffer`):** Stores `(state, action, reward, next_state, done)` transitions in a fixed-capacity circular buffer (`push`, `sample`, `__len__`) and samples uniform random mini-batches to break temporal correlation and reuse transitions.
+* **Q-network (`DQN`):** Default two-hidden-layer MLP (`4 -> 128 -> 128 -> 2`, ReLU hidden activations, unbounded linear outputs, 17,410 trainable parameters). The two output units represent estimated expected discounted returns:
+  * Output `0` = $Q(s, \text{left})$: expected cumulative discounted reward if the cart is pushed left now and follows the greedy policy thereafter.
+  * Output `1` = $Q(s, \text{right})$: expected cumulative discounted reward if the cart is pushed right now and follows the greedy policy thereafter.
+* **Epsilon-greedy exploration (`act`):** Explores uniformly at random with probability $\epsilon$ and exploits $\arg\max_a Q(s, a)$ with probability $1 - \epsilon$ ($\epsilon = 1.0$ = full random exploration; $\epsilon = 0.0$ = fully deterministic greedy exploitation).
+* **Basic training loop (`train_episode`):** Combines six core steps: (1) select an $\epsilon$-greedy action, (2) step the Gymnasium environment, (3) store `(state, action, reward, next_state, done)` in `ReplayBuffer`, (4) sample a random mini-batch once enough transitions accumulate, (5) update the online Q-network via `train_batch()`, and (6) periodically synchronize the frozen target network.
+* **Terminated vs. truncated semantics:** Both `terminated` (pole fell / cart out of bounds) and `truncated` (CartPole-v1's 500-step time cap) end the episode loop. By default `done = terminated or truncated` matches the assignment's starter specification (`bootstrap_on_truncation=False`, with `True` retained as an optional flag).
 """)
 
 code(r"""
@@ -263,6 +277,8 @@ $$y = r + \gamma (1 - d) \max_{a'} Q_{\text{target}}(s', a')$$
 * **Final evaluation:** 100 fresh unseen greedy episodes on seeds **`12345..12444`** (never used for model selection).
 * `assert_disjoint_seeds()` checks at initialization that these three splits never collide.
 * **Model selection:** `DQNTrainer` tracks both final-episode weights and best-validation weights; `use_best_network()` selects the best-validation checkpoint for saving and final evaluation.
+* **Target-network refresh cadence (`target_update_freq`):** The assignment's example function uses `target_update_freq = 10`; our main 600-episode run uses `target_update_freq = 1` because episode lengths grow toward CartPole-v1's 500-step cap, causing 10-episode freezing to introduce severe target staleness (verified via a controlled 600-episode ablation in Section 5.4: **500.0 ± 0.0** vs. **215.5 ± 19.0**).
+* **500-step horizon cap:** Gymnasium `CartPole-v1` truncates episodes at 500 steps; achieving `500.0` means sustaining balance for the maximum allowed episode duration (exceeding both the assignment's `195` threshold and Gymnasium's `475` solved criterion).
 """)
 
 code(r"""
@@ -375,7 +391,26 @@ plot_training_progress(history, path=os.path.join(RESULTS, "plots", "training_cu
 """)
 
 code(r"""
-# Task 4.2 - Greedy policy and Q-value landscape + overestimation diagnostic
+# Task 4.2 - Required 20x20 greedy policy grid ([-2.4, 2.4] x [-0.2, 0.2]) plus detailed policy & Q-value maps
+positions_20 = np.linspace(-2.4, 2.4, 20)
+angles_20 = np.linspace(-0.2, 0.2, 20)
+policy_grid_20 = np.zeros((20, 20), dtype=int)
+for i, pos in enumerate(positions_20):
+    for j, ang in enumerate(angles_20):
+        policy_grid_20[i, j] = q_network.act(np.array([pos, 0.0, ang, 0.0], dtype=np.float32), epsilon=0.0)
+print(
+    f"20x20 policy grid computed: shape={policy_grid_20.shape} | "
+    f"push_left={(policy_grid_20 == 0).sum()} cells, push_right={(policy_grid_20 == 1).sum()} cells"
+)
+
+plot_policy(
+    q_network,
+    path=os.path.join(RESULTS, "plots", "policy_20x20.png"),
+    n=20,
+    angle_limit=0.2,
+    title="Greedy policy in state space (20x20 grid, velocities = 0)",
+    show=True,
+)
 plot_policy(q_network, path=os.path.join(RESULTS, "plots", "policy.png"), show=True)
 plot_q_values(q_network, path=os.path.join(RESULTS, "plots", "q_values.png"), show=True)
 
@@ -457,44 +492,64 @@ display(Image(filename=gif_path))
 md(r"""
 ## Stage 5 - Experimentation
 
-All 20 controlled experiments below were genuinely executed via `scripts/run_experiments.py` using the strictly disjoint validation split **`(50000..50004)`**, final 100-episode greedy evaluation on **`(12345..12444)`**, and best-validation model selection (`use_best_network()`). Every number is loaded directly from `results/jobs/*.json`.
+All experiments below are loaded directly from verified raw JSON logs in `results/grid27/` and `results/jobs/` using strictly disjoint validation seeds **`(50000..50004)`**, final 100-episode greedy test evaluation on **`(12345..12444)`**, and validation-based model selection (`use_best_network()`).
 
-### 5.1 Experiment 1 — Learning-Rate and Hidden-Dimension Sweep (3×3 Grid)
+### 5.1 Experiment 1 — Complete 27-Configuration Hyperparameter Grid (`3 × 3 × 3`)
 
-Nine configurations crossing `lr` $\in \{10^{-2}, 10^{-3}, 10^{-4}\}$ with `hidden_dim` $\in \{64, 128, 256\}$ (200 episodes each, `buffer_capacity=10000`, `target_update_freq=1`, `seed=42`).
+The full assignment grid crosses all three required hyperparameters (`200` episodes each, `seed = 42`, `batch_size = 64`, `gamma = 0.99`, `target_update_freq = 1`, validation every 50 episodes on seeds `50000..50004`):
+* `learning_rates` $\in \{10^{-2}, 10^{-3}, 10^{-4}\}$
+* `hidden_dims` $\in \{64, 128, 256\}$
+* `buffer_sizes` $\in \{1{,}000,\; 10{,}000,\; 50{,}000\}$
+
+Executed via `scripts/run_grid27.py`, reusing the 9 exact-matching `buffer_capacity = 10,000` runs from `results/jobs/sweep_*.json` and running all 18 remaining configurations (`buffer_capacity` $\in \{1{,}000, 50{,}000\}$). Hyperparameter selection uses **validation performance (`best_val`)**, never the final test set.
 """)
 
 code(r"""
-sweep_results = []
-rows = []
-for lr in ["0.01", "0.001", "0.0001"]:
-    for hd in ["64", "128", "256"]:
-        path = os.path.join(RESULTS, "jobs", f"sweep_lr{lr}_h{hd}.json")
-        with open(path, encoding="utf-8") as f:
-            r = json.load(f)
-        sweep_results.append(r)
-        rows.append({
-            "lr": float(lr),
-            "hidden": int(hd),
-            "best_val": round(r["best_val"], 1),
-            "final_train": round(r["final_train_mean20"], 1),
-            "convergence_ep": r["convergence_episode"],
-            "eval_mean": round(r["evaluation"]["mean"], 1),
-            "eval_std": round(r["evaluation"]["std"], 1),
-            "solved_500": r["evaluation"]["solved_500"],
-            "train_s": round(r["wall_time_s"], 1),
-        })
-sweep_df = pd.DataFrame(rows)
-best_sw = sweep_df.loc[sweep_df["eval_mean"].idxmax()]
-print(f"Best 200-episode sweep configuration: lr={best_sw['lr']:g}, hidden_dim={int(best_sw['hidden'])} "
-      f"-> eval {best_sw['eval_mean']:.1f} +- {best_sw['eval_std']:.1f} (best_val {best_sw['best_val']:.1f})")
-display(sweep_df)
+with open(os.path.join(RESULTS, "grid27", "summary.json"), encoding="utf-8") as f:
+    grid27 = json.load(f)
 
-plot_sweep_heatmap(sweep_results, path=os.path.join(RESULTS, "plots", "sweep_heatmap.png"), show=True)
+grid27_df = pd.DataFrame(grid27["records"])
+best_val_cfg = grid27["best_by_validation"]
+print(
+    f"Grid27 completed: {grid27['completed_configs']}/{grid27['total_configs']} "
+    f"(reused={grid27['reused_configs']}, newly_executed={grid27['newly_executed_configs']})"
+)
+print(
+    f"Best configuration by validation: {best_val_cfg['id']} "
+    f"(lr={best_val_cfg['lr']:g}, hidden_dim={best_val_cfg['hidden_dim']}, "
+    f"buffer={best_val_cfg['buffer_capacity']:,}) -> "
+    f"best_val={best_val_cfg['best_val']:.1f}, final_val={best_val_cfg['final_val']:.1f}, "
+    f"conv_ep={best_val_cfg['convergence_episode']}"
+)
+
+display(grid27_df[[
+    "buffer_capacity", "lr", "hidden_dim", "best_val", "best_episode",
+    "final_val", "final_train_mean20", "convergence_episode",
+    "final_epsilon", "wall_time_s", "source"
+]])
+
+print("\nMarginal means by learning rate:")
+display(grid27_df.groupby("lr")[["best_val", "final_val", "final_train_mean20"]].mean().round(1))
+print("Marginal means by hidden dimension:")
+display(grid27_df.groupby("hidden_dim")[["best_val", "final_val", "final_train_mean20"]].mean().round(1))
+print("Marginal means by replay buffer capacity:")
+display(grid27_df.groupby("buffer_capacity")[["best_val", "final_val", "final_train_mean20"]].mean().round(1))
+
+plot_grid27_overview(
+    grid27["records"],
+    metric="best_val",
+    path=os.path.join(RESULTS, "grid27", "plots", "grid27_heatmaps_all.png"),
+    show=True,
+)
 """)
 
 md(r"""
-### 5.2 Experiment 2 — Replay Buffer Capacity Sweep (`1,000`, `10,000`, `50,000`)
+**Key Empirical Observations from the 27-Configuration Grid (200 Episodes):**
+* **Learning rate dominates stability:** `lr = 1e-3` achieves the highest mean `best_val` (**333.9**) and yields the top validation-selected configuration **`lr = 0.001, hidden_dim = 64, buffer = 50,000`** (`best_val = 500.0`, `final_val = 500.0`, converged at episode `63`). By contrast, `lr = 1e-2` is volatile: it reaches transient `500.0` peaks with `buffer = 1,000` before collapsing to `final_val = 92.6–112.6`, and stalls at `94.8–118.2` for widths 64 and 256 on larger buffers (lowest mean `final_val = 100.6`). `lr = 1e-4` progresses most smoothly (highest mean `final_val = 283.4` and `final_train_mean20 = 142.6`), except at the weakest cell in the entire grid (`lr = 1e-4, hidden = 64, buffer = 1,000` → `best_val = 40.8`, no convergence).
+* **Larger width is not automatically better:** `hidden_dim = 128` leads on average `best_val` (**365.5**) over `256` (**297.8**) and `64` (**271.4**), though `256` attains the highest average `final_val` (**243.9**) at nearly double the training time.
+* **Buffer capacity trade-off and 200-episode horizon effect:** `buffer = 1,000` attains a higher average transient peak (`349.0`) but suffers the sharpest late forgetting (lowest mean `final_val = 159.0` vs. `225.8` for `10,000` and `231.2` for `50,000`). On the 4 short-episode cells that collect fewer than `10,000` total steps in 200 episodes (`lr = 1e-2` across all widths and `lr = 1e-4, hidden = 64`), `10,000` and `50,000` never reach capacity and therefore yield identical trajectories — motivating the 400-episode buffer study below.
+
+### 5.2 Supplementary Analysis — 400-Episode Replay Buffer Capacity Sweep (`1,000`, `10,000`, `50,000`)
 
 Three controlled runs varying only `buffer_capacity` $\in \{1000, 10000, 50000\}$ for **400 episodes** (`lr=1e-3`, `hidden_dim=128`, `target_update_freq=1`, `seed=42`). Using 400 episodes (~51k–62k steps) guarantees the replay buffer fills past 10,000 transitions so all three capacities exhibit genuinely distinct memory dynamics.
 """)
@@ -564,9 +619,9 @@ plot_architecture_comparison(arch_results, path=os.path.join(RESULTS, "plots", "
 """)
 
 md(r"""
-### 5.4 Experiment 4 — Controlled Target-Network Update Frequency (`every 1` vs `every 10` Episodes)
+### 5.4 Supplementary Controlled Analysis — Target-Network Update Frequency (`every 1` vs `every 10` Episodes)
 
-Both runs use **identical** settings: **600 episodes**, `Shallow` (128-128), `lr=1e-3`, `buffer_capacity=10000`, `seed=42`, disjoint validation seeds `(50000..50004)`, and best-validation model selection (`use_best_network()`). Only `target_update_freq` changes.
+Separate from the architecture comparison above, this controlled ablation compares the assignment's `target_update_freq = 10` example against `target_update_freq = 1` under **identical** settings: **600 episodes**, `Shallow` (128-128), `lr=1e-3`, `buffer_capacity=10000`, `seed=42`, disjoint validation seeds `(50000..50004)`, and best-validation model selection (`use_best_network()`). Only `target_update_freq` changes.
 """)
 
 code(r"""
@@ -649,15 +704,17 @@ md(r"""
 ### Key Empirical Findings
 * **Main DQN result:** Achieves **500.0 ± 0.0** across 100 unseen greedy episodes (**100/100** at the 500-step cap), beating the seeded random baseline (**20.7 ± 10.9**) by **24.1×**.
 * **Validation model selection is critical:** Late-episode validation oscillated down to `204.2` at episode 599; selecting the best held-out validation checkpoint (episode 300, `500.0`) ensures reliable deployment.
-* **Hyperparameter sweep (200 eps):** `lr = 1e-2` destabilizes widths 64 (`116.9`) and 256 (`94.9`); `lr = 1e-3, hidden = 256` achieves the highest 200-ep score (`412.5 ± 64.3`).
-* **Replay buffer sweep (400 eps):** `10,000` achieves the best stability-recency balance (**500.0 ± 0.0**, `final_train = 291.6`), whereas `1,000` shows forgetting (`val` dips to `229.4`; eval `498.9`) and `50,000` retains stale early transitions (`final_train = 187.6`).
+* **Full 27-configuration hyperparameter grid (200 eps, `3×3×3`):** All 27 cells completed (9 reused from exact matching `buffer=10,000` logs + 18 newly executed). Top validation-selected configuration: **`lr = 0.001, hidden_dim = 64, buffer = 50,000`** (`best_val = 500.0`, `final_val = 500.0`, converged ep `63`). Mean `best_val` by learning rate favors `1e-3` (`333.9`), while `1e-4` exhibits the smoothest late-stage retention (mean `final_val = 283.4`) and `1e-2` exhibits severe volatility (mean `final_val = 100.6`, collapsing after transient peaks at `buffer = 1,000`).
+* **Supplementary replay buffer sweep (400 eps):** `10,000` achieves the best stability-recency balance (**500.0 ± 0.0**, `final_train = 291.6`), whereas `1,000` shows forgetting (`val` dips to `229.4`; eval `498.9`) and `50,000` retains stale early transitions (`final_train = 187.6`).
 * **Architecture comparison (500 eps):** Multi-layer `Shallow` and `Deep` both solve at **500.0 ± 0.0 (100/100)**, whereas single-layer `Wide` (512) peaks at **424.3 ± 16.1 (0/100)**.
-* **Target-network refresh rate (600 eps):** Refreshing every 10 episodes plateaus at **215.5 ± 19.0 (0/100)**, whereas refreshing every episode solves at **500.0 ± 0.0 (100/100)**.
+* **Supplementary target-network refresh ablation (600 eps):** Refreshing every 10 episodes (assignment example) plateaus at **215.5 ± 19.0 (0/100)**, whereas refreshing every episode solves at **500.0 ± 0.0 (100/100)**.
 * **Exploration vs. Exploitation (400 eps):** Controlled comparison across `epsilon_decay` $\in \{30, 200, 800\}$ confirms the need for balanced decay (see Table 5.5 above and `report.pdf` Section 4.3).
 
 ---
 
-### Five Cognitive Science Connections (Developed in Full in `report.pdf` Section 5.2)
+### Five Cognitive Science Connections (Computational/Biological Parallels, Developed in Full in `report.pdf` Section 5.2)
+
+*(Presented as computational parallels to cognitive neuroscience rather than claims of literal biophysical identity.)*
 
 1. **Dopamine = Temporal Difference (TD) Error**
    * *Explanation:* TD learning adjusts value predictions proportionally to prediction error $\delta = r + \gamma \max_{a'} Q_{\text{target}}(s', a') - Q(s, a)$.
